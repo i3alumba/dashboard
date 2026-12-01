@@ -1208,6 +1208,9 @@ for (const unlimited of [false, true])
     });
     await trigger.click();
     await expect(
+      page.getByText("agentmemory-token import-token", { exact: true }),
+    ).toBeVisible();
+    await expect(
       page.getByRole("button", { name: "Создать токен" }),
     ).toBeDisabled();
     await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");

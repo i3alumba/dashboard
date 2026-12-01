@@ -321,6 +321,7 @@ responses are never cached against a different current token.
 При сетевой ошибке создания автоматического повтора нет: обновите список и
 отзовите лишний токен перед новой попыткой.
 
-Для локального скрытого импорта: `python ~/.config/agentmemory-remote/bridge.py import-token`.
+Для локального скрытого импорта после установки клиента: `agentmemory-token import-token`.
+Launcher использует установленный locked venv, а не глобальный Python.
 Команда сохраняет `~/.agentmemory_token/token.txt` с правами 0600; браузер файл
 не создаёт. Не передавайте токен аргументом команды.
