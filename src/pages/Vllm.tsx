@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { Alert, Button, Stack, TextField, Typography } from "@mui/material";
+import ApiTokensDialog from "../vllm/ApiTokensDialog";
 import ContextUsage from "../vllm/ContextUsage";
 import ThemeToggle from "../components/ThemeToggle";
 import MarkdownMessage, { CopyButton } from "../vllm/MarkdownMessage";
@@ -20,6 +21,7 @@ import {
   type Message,
 } from "../vllm/client";
 export default function Vllm() {
+  const [tokensGeneration, setTokensGeneration] = useState<number | null>(null);
   const [chatModel, setChatModel] = useState<ChatModel | null>(null);
   const contextVerified = chatModel?.contextLength ?? null;
   const [usedContext, setUsedContext] = useState<number | null>(0);
@@ -52,6 +54,7 @@ export default function Vllm() {
     setThinking(false);
   }, []);
   const loseAccess = useCallback(() => {
+    setTokensGeneration(null);
     identity.current = {
       token: null,
       id: null,
@@ -246,6 +249,11 @@ export default function Vllm() {
           >
             New chat
           </Button>
+          <Button
+            onClick={() => setTokensGeneration(identity.current.generation)}
+          >
+            API-токены
+          </Button>
           <ThemeToggle />
           <Button
             onClick={() => {
@@ -260,6 +268,22 @@ export default function Vllm() {
           </Button>
         </div>
       </header>
+      {tokensGeneration !== null && (
+        <ApiTokensDialog
+          onClose={() => setTokensGeneration(null)}
+          valid={() =>
+            identity.current.generation === tokensGeneration &&
+            identity.current.id !== null &&
+            !!getAccessToken()
+          }
+          verify={async () => {
+            const verified = await verifyIdentity();
+            return (
+              verified !== null && verified.generation === tokensGeneration
+            );
+          }}
+        />
+      )}
       <div
         className="conversation-scroll"
         ref={scroll}
@@ -362,13 +386,6 @@ export default function Vllm() {
         )}
         <div className="composer-box">
           <ContextUsage used={usedContext} limit={contextVerified} />
-          {contextVerified !== null && (
-            <Typography variant="caption">
-              {contextVerified.toLocaleString("en-US")} tokens total:
-              conversation, formatting, reasoning and answer. Output uses
-              remaining context and is time-bounded.
-            </Typography>
-          )}
           <TextField
             label="Message"
             InputLabelProps={{ shrink: true }}

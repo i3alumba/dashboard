@@ -296,11 +296,14 @@ keyboard. This branch prepares frontend source only, not a production release.
 
 ### Chat context counter
 
-The compact accessible `ContextUsage` component reports completed-request server
-usage, e.g. `24.5%/16k`; its tooltip shows exact tokens and explains that history,
-formatting, reasoning and answer share the context. It appears only after verified
-model metadata. New chat is zero; missing/invalid usage, errors and interrupted
-requests are unknown (`—/16k`). Draft text is never used to estimate tokens.
+The compact `ContextUsage` card shows a themed progress bar, percentage badge
+and exact used/available token counts. It turns amber at 80% and red at 95%; an
+accessible tooltip explains that the value comes from the last completed reply.
+The technical context-limit paragraph is not rendered. The meter appears only
+after verified model metadata. New chat is zero; missing/invalid usage, errors
+and interrupted requests display an unknown state without a fake zero reading.
+Draft text is never used to estimate tokens. Both themes, keyboard focus, narrow
+viewports and reduced-motion preferences are supported.
 
 Usage publication is fenced by the verified current user's ID and an in-memory
 session generation. The existing Auth `user/` API is checked when the access token
@@ -308,3 +311,16 @@ changes and before usage publication; unchanged verified tokens reuse the cached
 identity. Same-user refresh retries remain valid. Different/unverifiable identity
 invalidates old streams and clears conversation, draft and usage. Late profile
 responses are never cached against a different current token.
+
+### API-токены vLLM
+
+Кнопка «API-токены» открывает отдельный диалог, не прерывая чат. Управление
+использует JWT и same-origin `/api/tokens`. Срок — 1–365 дней (по умолчанию 30),
+лимит — 1–2147483647 запросов в сутки либо без ограничений; сброс в полночь UTC.
+Секрет виден только после создания и исчезает при закрытии/смене пользователя.
+При сетевой ошибке создания автоматического повтора нет: обновите список и
+отзовите лишний токен перед новой попыткой.
+
+Для локального скрытого импорта: `python ~/.config/agentmemory-remote/bridge.py import-token`.
+Команда сохраняет `~/.agentmemory_token/token.txt` с правами 0600; браузер файл
+не создаёт. Не передавайте токен аргументом команды.
