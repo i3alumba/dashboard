@@ -5,7 +5,7 @@ export interface TokenItem {
   id: string;
   name: string;
   created_at: string;
-  expires_at: string;
+  expires_at: string | null;
   revoked_at: string | null;
   daily_request_quota: number | null;
   usage: {
@@ -52,7 +52,7 @@ function tokenItem(value: unknown): value is TokenItem {
         (char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159),
     ) &&
     utcTimestamp(value.created_at) &&
-    utcTimestamp(value.expires_at) &&
+    (value.expires_at === null || utcTimestamp(value.expires_at)) &&
     (value.revoked_at === null || utcTimestamp(value.revoked_at)) &&
     quota(value.daily_request_quota) &&
     typeof usage.date === "string" &&
