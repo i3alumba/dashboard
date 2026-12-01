@@ -233,12 +233,10 @@ export default function ApiTokensDialog({ onClose, verify, valid }: Props) {
           )}
           <Typography>
             Для локального импорта выполните{" "}
-            <code>
-              python ~/.config/agentmemory-remote/bridge.py import-token
-            </code>{" "}
-            и вставьте токен в скрытый ввод. Команда сохранит
-            ~/.agentmemory_token/token.txt с правами 0600. Не передавайте токен
-            аргументом команды. Браузер не записывает этот файл.
+            <code>agentmemory-token import-token</code> и вставьте токен в
+            скрытый ввод. Команда сохранит ~/.agentmemory_token/token.txt с
+            правами 0600. Не передавайте токен аргументом команды. Браузер не
+            записывает этот файл.
           </Typography>
           <Typography variant="h6">Ваши токены</Typography>
           {!items.length && <Typography>Токенов нет</Typography>}
