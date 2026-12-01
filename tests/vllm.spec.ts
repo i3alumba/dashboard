@@ -675,7 +675,12 @@ test("verified total context and automatic output budget", async ({
   context,
 }) => {
   await openChat(page, context);
-  await expect(page.getByText(/16,384 tokens total/)).toBeVisible();
+  await expect(page.getByTestId("context-usage")).toContainText(
+    "0 / 16 384 токенов",
+  );
+  await expect(
+    page.getByText(/tokens total:|Output uses remaining context/),
+  ).toHaveCount(0);
   await page.route("**/api/chat/completions", (route) => {
     expect(route.request().postDataJSON()).not.toHaveProperty("max_tokens");
     return route.fulfill({
@@ -714,8 +719,48 @@ test("escaped composer wire overflow is rejected without inference fetch", async
   expect(calls).toBe(0);
 });
 
-const usageTitle =
-  "4014/16384. Контекст последнего завершённого запроса: история, шаблон, рассуждения и ответ";
+for (const [used, percent, color] of [
+  [13108, "80.0%", "Warning"],
+  [15729, "96.0%", "Error"],
+  [16384, "100.0%", "Error"],
+] as const) {
+  test(`context meter signals ${percent} without overflowing`, async ({
+    page,
+    context,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openChat(page, context);
+    await page.route("**/api/chat/completions", (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body:
+          'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n' +
+          `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: used - 1, completion_tokens: 1, total_tokens: used } })}\n\n` +
+          "data: [DONE]\n\n",
+      }),
+    );
+    await page.getByLabel("Message", { exact: true }).fill("Hello");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByTestId("context-percentage")).toHaveText(percent);
+    await expect(
+      page.getByRole("progressbar", { name: "Заполнение контекста" }),
+    ).toHaveClass(new RegExp(`MuiLinearProgress-color${color}`));
+    await expect(
+      page.getByText(/conversation, formatting|Output uses remaining/),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    if (used === 15729)
+      await page
+        .locator(".composer-box")
+        .screenshot({ path: "/tmp/vllm-context-ui/desktop-critical.png" });
+  });
+}
+
+const usageTitle = "4014/16384 токенов. По последнему завершённому ответу.";
 test("completed server usage includes reasoning, exact tooltip and new chat reset", async ({
   page,
   context,
@@ -723,7 +768,13 @@ test("completed server usage includes reasoning, exact tooltip and new chat rese
   await page.setViewportSize({ width: 375, height: 812 });
   await page.emulateMedia({ colorScheme: "light" });
   await openChat(page, context);
-  await expect(page.getByText("0.0%/16k", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("context-percentage")).toHaveText("0.0%");
+  await expect(
+    page.getByRole("progressbar", { name: "Заполнение контекста" }),
+  ).toHaveAttribute("aria-valuenow", "0");
+  await expect(
+    page.getByText(/conversation, formatting|Output uses remaining/),
+  ).toHaveCount(0);
   await page.route("**/api/chat/completions", (route) => {
     expect(route.request().postDataJSON().stream_options).toEqual({
       include_usage: true,
@@ -742,18 +793,35 @@ test("completed server usage includes reasoning, exact tooltip and new chat rese
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByRole("log")).toContainText("Final answer");
   const usage = page.getByLabel(usageTitle, { exact: true });
-  await expect(usage).toHaveText("24.5%/16k");
+  await expect(usage.getByTestId("context-percentage")).toHaveText("24.5%");
+  await expect(usage.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "24.5",
+  );
+  await expect(usage).toContainText("4 014 / 16 384 токенов");
   await usage.hover();
   await expect(page.getByRole("tooltip")).toContainText("4014/16384");
+  await usage.focus();
+  await expect(page.getByRole("tooltip")).toContainText("4014/16384");
+  await page.getByLabel("Message", { exact: true }).focus();
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await usage.screenshot({ path: "/tmp/vllm-context-ui/light-mobile.png" });
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
-  await expect(usage).toHaveText("24.5%/16k");
+  await expect(usage.getByTestId("context-percentage")).toHaveText("24.5%");
+  await usage.screenshot({ path: "/tmp/vllm-context-ui/dark-mobile.png" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(usage.locator(".MuiLinearProgress-bar")).toHaveCSS(
+    "transition-duration",
+    "0s",
+  );
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
-  await expect(page.getByText("0.0%/16k", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("context-percentage")).toHaveText("0.0%");
 });
 
 for (const [name, usage] of [
@@ -797,7 +865,10 @@ for (const [name, usage] of [
     await page.getByLabel("Message", { exact: true }).fill("Hello");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("log")).toContainText("answer");
-    await expect(page.getByText("—/16k", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("context-percentage")).toHaveText("—");
+    await expect(
+      page.getByRole("progressbar", { name: "Заполнение контекста" }),
+    ).not.toHaveAttribute("aria-valuenow");
   });
 }
 
@@ -819,7 +890,7 @@ test("usage chunk without DONE is never a completed measurement", async ({
   await expect(
     page.getByText("Response interrupted before completion"),
   ).toBeVisible();
-  await expect(page.getByText("—/16k", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("context-percentage")).toHaveText("—");
 });
 
 test("usage request refresh retries identical guarded UTF8 JSON", async ({
@@ -875,7 +946,7 @@ test("context indicator never advertises unverified model limit", async ({
     page.getByRole("button", { name: "Send", exact: true }),
   ).toBeDisabled();
   await expect(page.locator(".model-badge")).toHaveText("Chat unavailable");
-  await expect(page.getByText(/(?:%\/16k|—\/16k)/)).toHaveCount(0);
+  await expect(page.getByTestId("context-usage")).toHaveCount(0);
 });
 
 for (const scenario of [
@@ -950,15 +1021,15 @@ for (const scenario of [
         .click();
     }
     await page.evaluate(() => window.dispatchEvent(new Event("late-usage")));
-    await expect(page.getByText("24.5%/16k", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByTestId("context-percentage").filter({ hasText: "24.5%" }),
+    ).toHaveCount(0);
     if (scenario === "unknown identity")
       await expect(page.getByLabel("Message", { exact: true })).toBeDisabled();
     else {
-      await expect(
-        page.getByText(scenario === "new chat" ? "0.0%/16k" : "—/16k", {
-          exact: true,
-        }),
-      ).toBeVisible();
+      await expect(page.getByTestId("context-percentage")).toHaveText(
+        scenario === "new chat" ? "0.0%" : "—",
+      );
     }
     await page.waitForLoadState("networkidle");
   });
@@ -975,7 +1046,7 @@ test("nonfinite raw usage counts are ignored", async ({ page, context }) => {
   await page.getByLabel("Message", { exact: true }).fill("Hello");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByRole("log")).toContainText("answer");
-  await expect(page.getByText("—/16k", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("context-percentage")).toHaveText("—");
 });
 
 test("same verified user after access refresh may publish completed usage", async ({
@@ -993,7 +1064,7 @@ test("same verified user after access refresh may publish completed usage", asyn
   });
   await page.getByLabel("Message", { exact: true }).fill("Hello");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByText("24.5%/16k", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("context-percentage")).toHaveText("24.5%");
   await expect(page.getByRole("log")).toContainText("refreshed answer");
   expect(state.refreshes).toBe(1);
   await page.waitForLoadState("networkidle");
@@ -1087,3 +1158,564 @@ for (const scenario of [
     expect(requests).toBe(0);
   });
 }
+
+const tokenFixture = {
+  id: "00000000-0000-4000-8000-000000000001",
+  name: "AgentMemory",
+  created_at: "2026-03-03T00:00:00Z",
+  expires_at: "2026-04-02T00:00:00Z",
+  revoked_at: null,
+  daily_request_quota: 1000,
+  usage: {
+    date: "2026-03-03",
+    requests: 2,
+    remaining: 998,
+    resets_at: "2026-03-04T00:00:00Z",
+  },
+};
+for (const unlimited of [false, true])
+  test(`API tokens create ${unlimited ? "unlimited" : "finite"}, copy failure and close clearing`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    let creates = 0;
+    await page.route("**/api/tokens**", (route) => {
+      if (route.request().method() === "POST") {
+        creates++;
+        expect(route.request().postDataJSON()).toEqual({
+          name: "AgentMemory",
+          duration_days: 30,
+          daily_request_quota: unlimited ? null : 1000,
+        });
+        return route.fulfill({
+          status: 201,
+          json: { token: "vllm_" + "a".repeat(43), item: tokenFixture },
+        });
+      }
+      return route.fulfill({
+        json: { items: [tokenFixture], next_cursor: null },
+      });
+    });
+    await page.evaluate(() =>
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: () => Promise.reject(new Error("denied")) },
+      }),
+    );
+    const trigger = page.getByRole("button", {
+      name: "API-токены",
+      exact: true,
+    });
+    await trigger.click();
+    await expect(
+      page.getByRole("button", { name: "Создать токен" }),
+    ).toBeDisabled();
+    await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+    await page.getByLabel("Срок (дни, 1–365)").fill("366");
+    await expect(
+      page.getByRole("button", { name: "Создать токен" }),
+    ).toBeDisabled();
+    await page.getByLabel("Срок (дни, 1–365)").fill("30");
+    if (unlimited)
+      await page.getByLabel("Без ограничений", { exact: true }).check();
+    await page.getByRole("button", { name: "Создать токен" }).click();
+    await expect(page.getByLabel("Новый API-токен")).toHaveValue(
+      "vllm_" + "a".repeat(43),
+    );
+    await page.getByRole("button", { name: "Копировать", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Не удалось скопировать",
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+    expect(creates).toBe(1);
+  });
+
+test("API tokens pagination, JWT refresh and confirmed revoke on mobile", async ({
+  page,
+  context,
+}) => {
+  const state = await openChat(page, context);
+  await page.setViewportSize({ width: 360, height: 740 });
+  let first = true;
+  let revoked = false;
+  let paginated = false;
+  await page.route("**/api/tokens**", (route) => {
+    if (first) {
+      first = false;
+      return route.fulfill({ status: 401, json: {} });
+    }
+    expect(route.request().headers().authorization).toBe(
+      "Bearer rotated-access",
+    );
+    if (route.request().method() === "DELETE") {
+      revoked = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (route.request().url().includes("cursor=")) {
+      paginated = true;
+      return route.fulfill({ json: { items: [], next_cursor: null } });
+    }
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            ...tokenFixture,
+            revoked_at: revoked ? "2026-03-03T01:00:00Z" : null,
+          },
+        ],
+        next_cursor: paginated ? null : tokenFixture.id,
+      },
+    });
+  });
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await expect(page.getByText("AgentMemory", { exact: true })).toBeVisible();
+  expect(state.refreshes).toBe(1);
+  await page.getByRole("button", { name: "Ещё токены" }).click();
+  await expect(page.getByRole("button", { name: "Ещё токены" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Отозвать AgentMemory" }).click();
+  expect(revoked).toBe(false);
+  await page.getByRole("button", { name: "Подтвердить отзыв" }).click();
+  await expect(page.getByText("Отозван:", { exact: false })).toBeVisible();
+  expect(revoked).toBe(true);
+  const dialog = page.getByRole("dialog");
+  const box = await dialog.boundingBox();
+  expect(box!.width).toBeLessThanOrEqual(360);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("API tokens ambiguous creation is not automatically retried", async ({
+  page,
+  context,
+}) => {
+  await openChat(page, context);
+  let creates = 0;
+  await page.route("**/api/tokens**", (route) => {
+    if (route.request().method() === "POST") {
+      creates++;
+      return route.abort("failed");
+    }
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+  await page.getByRole("button", { name: "Создать токен" }).click();
+  await expect(page.getByRole("alert")).toContainText("результат неизвестен");
+  expect(creates).toBe(1);
+  await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+});
+
+test("API tokens late creation is fenced after verified account switch", async ({
+  page,
+  context,
+}) => {
+  const state = await openChat(page, context);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started = false;
+  await page.route("**/api/tokens**", async (route) => {
+    if (route.request().method() === "POST") {
+      started = true;
+      await gate;
+      return route.fulfill({
+        status: 201,
+        json: { token: "vllm_" + "b".repeat(43), item: tokenFixture },
+      });
+    }
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+  await page.getByRole("button", { name: "Создать токен" }).click();
+  await expect.poll(() => started).toBe(true);
+  state.userId = 2;
+  await context.addCookies([
+    {
+      name: "access_token",
+      value: "other-user",
+      domain: ".i3alumba.ru",
+      path: "/",
+      secure: true,
+    },
+  ]);
+  release();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+});
+
+test("API tokens successful clipboard copies only the new PAT and disappears after close and identity switch", async ({
+  page,
+  context,
+}) => {
+  const state = await openChat(page, context);
+  const pat = "vllm_" + "c".repeat(43);
+  await page.evaluate(() => {
+    const copies: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          copies.push(value);
+        },
+      },
+    });
+    Object.defineProperty(window, "tokenCopies", { value: copies });
+  });
+  await page.route("**/api/tokens**", (route) =>
+    route.fulfill(
+      route.request().method() === "POST"
+        ? { status: 201, json: { token: pat, item: tokenFixture } }
+        : { json: { items: [], next_cursor: null } },
+    ),
+  );
+  const copies = () =>
+    page.evaluate(
+      () => (window as unknown as { tokenCopies: string[] }).tokenCopies,
+    );
+  const open = () =>
+    page.getByRole("button", { name: "API-токены", exact: true }).click();
+  const create = async () => {
+    await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+    await page.getByRole("button", { name: "Создать токен" }).click();
+    await expect(page.getByLabel("Новый API-токен")).toHaveValue(pat);
+  };
+  await open();
+  await create();
+  await page.getByRole("button", { name: "Копировать", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Скопировано");
+  expect(await copies()).toEqual([pat]);
+  await page.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await open();
+  await expect(
+    page.getByRole("button", { name: "Копировать", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+  expect(await copies()).toEqual([pat]);
+  await create();
+  state.userId = 2;
+  await context.addCookies([
+    {
+      name: "access_token",
+      value: "clipboard-other-user",
+      domain: ".i3alumba.ru",
+      path: "/",
+      secure: true,
+    },
+  ]);
+  // Refreshing metadata re-verifies the JWT owner and clears the old dialog.
+  await page
+    .getByRole("button", { name: "Обновить список", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await open();
+  await expect(
+    page.getByRole("button", { name: "Копировать", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+  expect(await copies()).toEqual([pat]);
+});
+
+test("API tokens client rejects quota and duration boundaries without POST", async ({
+  page,
+  context,
+}) => {
+  await openChat(page, context);
+  let creates = 0;
+  await page.route("**/api/tokens**", (route) => {
+    if (route.request().method() === "POST") creates++;
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+  const submit = page.getByRole("button", { name: "Создать токен" });
+  const quota = page.getByLabel("Запросов в сутки (1–2147483647)");
+  for (const value of ["0", "-1", "1.5", "not-a-number", "1e3", "2147483648"]) {
+    await quota.fill(value);
+    await expect(submit).toBeDisabled();
+    await quota.press("Enter");
+    expect(creates).toBe(0);
+  }
+  await quota.fill("2147483647");
+  await expect(submit).toBeEnabled();
+  const days = page.getByLabel("Срок (дни, 1–365)");
+  for (const value of ["0", "366"]) {
+    await days.fill(value);
+    await expect(submit).toBeDisabled();
+    await days.press("Enter");
+    expect(creates).toBe(0);
+  }
+});
+
+for (const [days, quota] of [
+  [1, 2147483647],
+  [365, 1],
+  [365, null],
+] as const)
+  test(`API tokens accepts duration ${days} and quota ${quota}`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    const bodies: unknown[] = [];
+    await page.route("**/api/tokens**", (route) => {
+      if (route.request().method() === "POST") {
+        bodies.push(route.request().postDataJSON());
+        return route.fulfill({
+          status: 201,
+          json: {
+            token: "vllm_" + "d".repeat(43),
+            item: {
+              ...tokenFixture,
+              daily_request_quota: quota,
+              usage: { ...tokenFixture.usage, requests: 0, remaining: quota },
+            },
+          },
+        });
+      }
+      return route.fulfill({ json: { items: [], next_cursor: null } });
+    });
+    await page.getByRole("button", { name: "API-токены", exact: true }).click();
+    await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+    await page.getByLabel("Срок (дни, 1–365)").fill(String(days));
+    if (quota === null)
+      await page.getByLabel("Без ограничений", { exact: true }).check();
+    else
+      await page
+        .getByLabel("Запросов в сутки (1–2147483647)")
+        .fill(String(quota));
+    await page.getByRole("button", { name: "Создать токен" }).click();
+    await expect(page.getByLabel("Новый API-токен")).toHaveValue(
+      "vllm_" + "d".repeat(43),
+    );
+    expect(bodies).toEqual([
+      { name: "AgentMemory", duration_days: days, daily_request_quota: quota },
+    ]);
+  });
+
+for (const malformed of ["creation", "page", "usage"] as const)
+  test(`API tokens safely rejects malformed ${malformed} response`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    await page.route("**/api/tokens**", (route) => {
+      if (route.request().method() === "POST")
+        return route.fulfill({
+          status: 201,
+          json: { token: "vllm_" + "e".repeat(43) },
+        });
+      return route.fulfill({
+        json:
+          malformed === "creation"
+            ? { items: [], next_cursor: null }
+            : malformed === "page"
+              ? { items: {}, next_cursor: null }
+              : {
+                  items: [{ ...tokenFixture, usage: null }],
+                  next_cursor: null,
+                },
+      });
+    });
+    await page.getByRole("button", { name: "API-токены", exact: true }).click();
+    if (malformed === "creation") {
+      await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+      await page.getByRole("button", { name: "Создать токен" }).click();
+    }
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Копировать", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Отозвать AgentMemory" }),
+    ).toHaveCount(0);
+  });
+
+test("API tokens reverify identity after paused response JSON before exposing a secret", async ({
+  page,
+  context,
+}) => {
+  const state = await openChat(page, context);
+  const pat = "vllm_" + "f".repeat(43);
+  await page.route("**/api/tokens**", (route) =>
+    route.fulfill(
+      route.request().method() === "POST"
+        ? { status: 201, json: { token: pat, item: tokenFixture } }
+        : { json: { items: [], next_cursor: null } },
+    ),
+  );
+  await page.evaluate(() => {
+    const testState = {
+      bodyStarted: false,
+      release: () => {},
+      exposed: [] as string[],
+    };
+    const gate = new Promise<void>((resolve) => {
+      testState.release = resolve;
+    });
+    Object.defineProperty(window, "tokenBodyTest", { value: testState });
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (String(args[0]) === "/api/tokens" && args[1]?.method === "POST") {
+        const originalJson = response.json.bind(response);
+        response.json = async () => {
+          testState.bodyStarted = true;
+          await gate;
+          return originalJson();
+        };
+      }
+      return response;
+    };
+    // Record even a transient assignment of plaintext to a rendered input.
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!;
+    Object.defineProperty(HTMLInputElement.prototype, "value", {
+      ...descriptor,
+      set(value: string) {
+        if (value.startsWith("vllm_")) testState.exposed.push(value);
+        descriptor.set!.call(this, value);
+      },
+    });
+  });
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+  await page.getByRole("button", { name: "Создать токен" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { tokenBodyTest: { bodyStarted: boolean } })
+            .tokenBodyTest.bodyStarted,
+      ),
+    )
+    .toBe(true);
+  state.userId = 2;
+  await context.addCookies([
+    {
+      name: "access_token",
+      value: "body-other-account",
+      domain: ".i3alumba.ru",
+      path: "/",
+      secure: true,
+    },
+  ]);
+  await page.evaluate(() =>
+    (
+      window as unknown as { tokenBodyTest: { release: () => void } }
+    ).tokenBodyTest.release(),
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { tokenBodyTest: { exposed: string[] } })
+          .tokenBodyTest.exposed,
+    ),
+  ).toEqual([]);
+});
+
+for (const length of [41, 80])
+  test(`API tokens list and revoke a ${length}-code-point emoji name`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    const name = "😀".repeat(length);
+    let revoked = false;
+    await page.route("**/api/tokens**", (route) => {
+      if (route.request().method() === "DELETE") {
+        revoked = true;
+        return route.fulfill({ status: 204 });
+      }
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              ...tokenFixture,
+              name,
+              revoked_at: revoked ? "2026-03-03T01:00:00Z" : null,
+            },
+          ],
+          next_cursor: null,
+        },
+      });
+    });
+    await page.getByRole("button", { name: "API-токены", exact: true }).click();
+    await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await page
+      .getByRole("button", { name: `Отозвать ${name}`, exact: true })
+      .click();
+    await page.getByRole("button", { name: "Подтвердить отзыв" }).click();
+    await expect(page.getByText("Отозван:", { exact: false })).toBeVisible();
+    expect(revoked).toBe(true);
+  });
+
+test("API tokens creation counts 80 and 81 Unicode code points rather than UTF-16 units", async ({
+  page,
+  context,
+}) => {
+  await openChat(page, context);
+  const name = "😀".repeat(80);
+  const bodies: unknown[] = [];
+  await page.route("**/api/tokens**", (route) => {
+    if (route.request().method() === "POST") {
+      bodies.push(route.request().postDataJSON());
+      return route.fulfill({
+        status: 201,
+        json: {
+          token: "vllm_" + "g".repeat(43),
+          item: { ...tokenFixture, name },
+        },
+      });
+    }
+    return route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  const field = page.getByLabel("Название (1–80 символов)");
+  const create = page.getByRole("button", { name: "Создать токен" });
+  await field.fill(name + "😀");
+  await expect(create).toBeDisabled();
+  await field.press("Enter");
+  expect(bodies).toEqual([]);
+  await field.fill(name);
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(page.getByLabel("Новый API-токен")).toHaveValue(
+    "vllm_" + "g".repeat(43),
+  );
+  expect(bodies).toEqual([
+    { name, duration_days: 30, daily_request_quota: 1000 },
+  ]);
+});
+
+test("API tokens reject metadata with an 81-code-point emoji name", async ({
+  page,
+  context,
+}) => {
+  await openChat(page, context);
+  await page.route("**/api/tokens**", (route) =>
+    route.fulfill({
+      json: {
+        items: [{ ...tokenFixture, name: "😀".repeat(81) }],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "API-токены", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Не удалось загрузить токены",
+  );
+  await expect(page.getByRole("button", { name: /^Отозвать / })).toHaveCount(0);
+});
