@@ -7,9 +7,12 @@ export default function ContextUsage({
   used: number | null;
   limit: number | null;
 }) {
-  if (limit !== 16384) return null;
+  if (limit === null) return null;
+  const capacity = `${limit / 1024}k`;
   const label =
-    used === null ? "—/16k" : `${((used / limit) * 100).toFixed(1)}%/16k`;
+    used === null
+      ? `—/${capacity}`
+      : `${((used / limit) * 100).toFixed(1)}%/${capacity}`;
   const detail = `${used === null ? "Неизвестно" : used}/${limit}. Контекст последнего завершённого запроса: история, шаблон, рассуждения и ответ`;
   return (
     <Tooltip title={detail}>

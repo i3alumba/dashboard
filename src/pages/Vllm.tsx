@@ -15,11 +15,13 @@ import { logout } from "../services/auth";
 import {
   ChatAccessError,
   generate,
-  verifiedContext,
+  verifiedChatModel,
+  type ChatModel,
   type Message,
 } from "../vllm/client";
 export default function Vllm() {
-  const [contextVerified, setContextVerified] = useState<number | null>(null);
+  const [chatModel, setChatModel] = useState<ChatModel | null>(null);
+  const contextVerified = chatModel?.contextLength ?? null;
   const [usedContext, setUsedContext] = useState<number | null>(0);
   const [signedOut, setSignedOut] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -135,18 +137,18 @@ export default function Vllm() {
     };
   }, [loseAccess, verifyIdentity]);
   useEffect(() => {
-    setContextVerified(null);
+    setChatModel(null);
     if (!allowed) return;
     const controller = new AbortController();
-    void verifiedContext(controller.signal)
+    void verifiedChatModel(controller.signal)
       .then((verified) => {
-        if (!controller.signal.aborted) setContextVerified(verified);
+        if (!controller.signal.aborted) setChatModel(verified);
       })
       .catch(() => {});
     return () => controller.abort();
   }, [allowed]);
   const send = async () => {
-    if (!allowed || busy || !input.trim()) return;
+    if (!allowed || !chatModel || busy || !input.trim()) return;
     answered.current = false;
     follow.current = true;
     const controller = new AbortController();
@@ -192,7 +194,7 @@ export default function Vllm() {
           )
             setUsedContext(usage.total_tokens);
         },
-        contextVerified,
+        chatModel,
       );
       if (current.current === controller)
         setMessages((old) =>
@@ -225,7 +227,9 @@ export default function Vllm() {
       <header className="chat-header">
         <div>
           <strong>AI chat</strong>
-          <span className="model-badge">qwen3-next</span>
+          <span className="model-badge">
+            {chatModel?.id ?? "Chat unavailable"}
+          </span>
         </div>
         <div className="header-actions">
           <Button
@@ -360,8 +364,9 @@ export default function Vllm() {
           <ContextUsage used={usedContext} limit={contextVerified} />
           {contextVerified !== null && (
             <Typography variant="caption">
-              16,384 tokens total: conversation, formatting, reasoning and
-              answer. Output uses remaining context and is time-bounded.
+              {contextVerified.toLocaleString("en-US")} tokens total:
+              conversation, formatting, reasoning and answer. Output uses
+              remaining context and is time-bounded.
             </Typography>
           )}
           <TextField
@@ -374,7 +379,7 @@ export default function Vllm() {
             fullWidth
             inputRef={composer}
             value={input}
-            disabled={!allowed || busy}
+            disabled={!allowed || !chatModel || busy}
             onChange={(event) => setInput(event.target.value)}
             inputProps={{ maxLength: 262144 }}
             onKeyDown={(event) => {
@@ -392,7 +397,7 @@ export default function Vllm() {
             </Typography>
             <Button
               variant="contained"
-              disabled={!allowed || (!busy && !input.trim())}
+              disabled={!allowed || !chatModel || (!busy && !input.trim())}
               onClick={() => (busy ? stop() : void send())}
             >
               {busy ? "Stop" : "Send"}

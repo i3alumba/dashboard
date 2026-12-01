@@ -74,6 +74,7 @@ async function openChat(page: Page, context: BrowserContext, sso = false) {
     return route.fulfill({ response });
   });
   await page.goto(origin);
+  await expect(page.locator(".model-badge")).toHaveText("qwen3-next");
   return state;
 }
 
@@ -132,6 +133,8 @@ for (const scenario of [
           controller.signal,
           (text: string) => (content += text),
           () => thinking++,
+          () => {},
+          { id: "qwen3-next", contextLength: 16384 },
         );
         return { content, thinking, error: "" };
       } catch (error) {
@@ -205,8 +208,22 @@ test("standalone SSO uses CSRF bridge and concurrent chat refresh shares rotatio
       );
     };
     await Promise.all([
-      generate([], new AbortController().signal, () => {}),
-      generate([], new AbortController().signal, () => {}),
+      generate(
+        [],
+        new AbortController().signal,
+        () => {},
+        () => {},
+        () => {},
+        { id: "qwen3-next", contextLength: 16384 },
+      ),
+      generate(
+        [],
+        new AbortController().signal,
+        () => {},
+        () => {},
+        () => {},
+        { id: "qwen3-next", contextLength: 16384 },
+      ),
     ]);
   });
   expect(state.refreshes).toBe(1);
@@ -832,7 +849,7 @@ test("usage request refresh retries identical guarded UTF8 JSON", async ({
       () => {},
       () => {},
       (usage: { total_tokens: number }) => totals.push(usage.total_tokens),
-      16384,
+      { id: "qwen3-next", contextLength: 16384 },
     );
     return totals;
   });
@@ -854,7 +871,10 @@ test("context indicator never advertises unverified model limit", async ({
     }),
   );
   await Promise.all([page.waitForResponse("**/api/models"), page.reload()]);
-  await expect(page.getByLabel("Message", { exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeDisabled();
+  await expect(page.locator(".model-badge")).toHaveText("Chat unavailable");
   await expect(page.getByText(/(?:%\/16k|—\/16k)/)).toHaveCount(0);
 });
 
@@ -978,3 +998,92 @@ test("same verified user after access refresh may publish completed usage", asyn
   expect(state.refreshes).toBe(1);
   await page.waitForLoadState("networkidle");
 });
+
+for (const id of ["qwen3-next", "qwen3.8-27b-ud-q4_k_m"]) {
+  test(`discovered ${id} drives request, badge and context with embeddings first`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    const limit = id === "qwen3-next" ? 16384 : 8192;
+    await page.route("**/api/models", (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            {
+              id: "nemotron-3-embed-8b-q4_k_m",
+              max_model_len: 8192,
+              embedding_dimensions: 4096,
+            },
+            { id, max_model_len: limit, output_budget: "remaining_context" },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/chat/completions", (route) => {
+      expect(route.request().postDataJSON().model).toBe(id);
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: 'data: {"choices":[{"delta":{"content":"Done"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}\n\ndata: [DONE]\n\n',
+      });
+    });
+    await page.reload();
+    await expect(page.locator(".model-badge")).toHaveText(id);
+    await page.getByLabel("Message", { exact: true }).fill("Hello");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("log")).toContainText("Done");
+    await expect(page.locator('[aria-label*="120/"]')).toHaveCount(1);
+  });
+}
+
+for (const scenario of [
+  "embedding only",
+  "multiple chat models",
+  "non-chat capabilities",
+]) {
+  test(`model discovery fails closed for ${scenario}`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    const chat = {
+      id: "qwen3.8-27b-ud-q4_k_m",
+      max_model_len: 8192,
+      output_budget: "remaining_context",
+    };
+    const data =
+      scenario === "embedding only"
+        ? [
+            {
+              id: "nemotron-3-embed-8b-q4_k_m",
+              max_model_len: 8192,
+              embedding_dimensions: 4096,
+            },
+          ]
+        : scenario === "multiple chat models"
+          ? [
+              chat,
+              {
+                id: "qwen3-next",
+                max_model_len: 16384,
+                output_budget: "remaining_context",
+              },
+            ]
+          : [{ ...chat, capabilities: ["embedding"] }];
+    let requests = 0;
+    await page.route("**/api/models", (route) =>
+      route.fulfill({ json: { data } }),
+    );
+    await page.route("**/api/chat/completions", (route) => {
+      requests++;
+      return route.abort();
+    });
+    await page.reload();
+    await expect(page.locator(".model-badge")).toHaveText("Chat unavailable");
+    await expect(page.getByLabel("Message", { exact: true })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeDisabled();
+    expect(requests).toBe(0);
+  });
+}
