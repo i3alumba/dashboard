@@ -1173,69 +1173,97 @@ const tokenFixture = {
     resets_at: "2026-03-04T00:00:00Z",
   },
 };
-for (const unlimited of [false, true])
-  test(`API tokens create ${unlimited ? "unlimited" : "finite"}, copy failure and close clearing`, async ({
-    page,
-    context,
-  }) => {
-    await openChat(page, context);
-    let creates = 0;
-    await page.route("**/api/tokens**", (route) => {
-      if (route.request().method() === "POST") {
-        creates++;
-        expect(route.request().postDataJSON()).toEqual({
-          name: "AgentMemory",
-          duration_days: 30,
-          daily_request_quota: unlimited ? null : 1000,
-        });
+for (const perpetual of [false, true])
+  for (const unlimited of [false, true])
+    test(`API tokens create ${perpetual ? "perpetual" : "expiring"} ${unlimited ? "unlimited" : "finite"}, copy failure and close clearing`, async ({
+      page,
+      context,
+    }) => {
+      await openChat(page, context);
+      let creates = 0;
+      await page.route("**/api/tokens**", (route) => {
+        if (route.request().method() === "POST") {
+          creates++;
+          expect(route.request().postDataJSON()).toEqual({
+            name: "AgentMemory",
+            duration_days: perpetual ? null : 30,
+            daily_request_quota: unlimited ? null : 1000,
+          });
+          return route.fulfill({
+            status: 201,
+            json: {
+              token: "vllm_" + "a".repeat(43),
+              item: {
+                ...tokenFixture,
+                id: "00000000-0000-4000-8000-000000000002",
+                expires_at: perpetual ? null : tokenFixture.expires_at,
+                daily_request_quota: unlimited ? null : 1000,
+                usage: {
+                  ...tokenFixture.usage,
+                  remaining: unlimited ? null : 998,
+                },
+              },
+            },
+          });
+        }
         return route.fulfill({
-          status: 201,
-          json: { token: "vllm_" + "a".repeat(43), item: tokenFixture },
+          json: { items: [tokenFixture], next_cursor: null },
         });
-      }
-      return route.fulfill({
-        json: { items: [tokenFixture], next_cursor: null },
       });
+      await page.evaluate(() =>
+        Object.defineProperty(navigator, "clipboard", {
+          value: { writeText: () => Promise.reject(new Error("denied")) },
+        }),
+      );
+      const trigger = page.getByRole("button", {
+        name: "API-токены",
+        exact: true,
+      });
+      await trigger.click();
+      await expect(
+        page.getByText("agentmemory-token import-token", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Создать токен" }),
+      ).toBeDisabled();
+      await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
+      await page.getByLabel("Срок (дни, 1–365)").fill("366");
+      await expect(
+        page.getByRole("button", { name: "Создать токен" }),
+      ).toBeDisabled();
+      await page.getByLabel("Без срока действия", { exact: true }).check();
+      await expect(page.getByLabel("Срок (дни, 1–365)")).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Создать токен" }),
+      ).toBeEnabled();
+      await page.getByLabel("Без срока действия", { exact: true }).uncheck();
+      await expect(
+        page.getByRole("button", { name: "Создать токен" }),
+      ).toBeDisabled();
+      if (perpetual)
+        await page.getByLabel("Без срока действия", { exact: true }).check();
+      else await page.getByLabel("Срок (дни, 1–365)").fill("30");
+      if (unlimited)
+        await page.getByLabel("Без ограничений", { exact: true }).check();
+      await page.getByRole("button", { name: "Создать токен" }).click();
+      await expect(page.getByLabel("Новый API-токен")).toHaveValue(
+        "vllm_" + "a".repeat(43),
+      );
+      if (perpetual)
+        await expect(page.getByText(/истекает: никогда/)).toBeVisible();
+      await page
+        .getByRole("button", { name: "Копировать", exact: true })
+        .click();
+      await expect(page.getByRole("status")).toContainText(
+        "Не удалось скопировать",
+      );
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await trigger.click();
+      await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
+      expect(creates).toBe(1);
     });
-    await page.evaluate(() =>
-      Object.defineProperty(navigator, "clipboard", {
-        value: { writeText: () => Promise.reject(new Error("denied")) },
-      }),
-    );
-    const trigger = page.getByRole("button", {
-      name: "API-токены",
-      exact: true,
-    });
-    await trigger.click();
-    await expect(
-      page.getByText("agentmemory-token import-token", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Создать токен" }),
-    ).toBeDisabled();
-    await page.getByLabel("Название (1–80 символов)").fill("AgentMemory");
-    await page.getByLabel("Срок (дни, 1–365)").fill("366");
-    await expect(
-      page.getByRole("button", { name: "Создать токен" }),
-    ).toBeDisabled();
-    await page.getByLabel("Срок (дни, 1–365)").fill("30");
-    if (unlimited)
-      await page.getByLabel("Без ограничений", { exact: true }).check();
-    await page.getByRole("button", { name: "Создать токен" }).click();
-    await expect(page.getByLabel("Новый API-токен")).toHaveValue(
-      "vllm_" + "a".repeat(43),
-    );
-    await page.getByRole("button", { name: "Копировать", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Не удалось скопировать",
-    );
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-    await trigger.click();
-    await expect(page.getByLabel("Новый API-токен")).toHaveCount(0);
-    expect(creates).toBe(1);
-  });
 
 test("API tokens pagination, JWT refresh and confirmed revoke on mobile", async ({
   page,

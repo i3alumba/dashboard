@@ -35,6 +35,7 @@ export default function ApiTokensDialog({ onClose, verify, valid }: Props) {
   }, []);
   const [name, setName] = useState("");
   const [days, setDays] = useState("30");
+  const [perpetual, setPerpetual] = useState(false);
   const [quota, setQuota] = useState("1000");
   const [unlimited, setUnlimited] = useState(false);
   const [secret, setSecret] = useState("");
@@ -113,7 +114,7 @@ export default function ApiTokensDialog({ onClose, verify, valid }: Props) {
         char.charCodeAt(0) < 32 ||
         (char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159),
     ) &&
-    integer(days, 365) &&
+    (perpetual || integer(days, 365)) &&
     (unlimited || integer(quota, 2147483647));
   return (
     <Dialog
@@ -127,8 +128,8 @@ export default function ApiTokensDialog({ onClose, verify, valid }: Props) {
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
           <Typography>
-            Лимит запросов обновляется ежедневно в полночь UTC. Срок всегда
-            конечный, в днях.
+            Лимит запросов обновляется ежедневно в полночь UTC. Можно выбрать
+            срок в днях или бессрочный токен. Любой токен можно отозвать.
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
           <Stack
@@ -145,7 +146,7 @@ export default function ApiTokensDialog({ onClose, verify, valid }: Props) {
                   authenticated,
                   {
                     name: name.trim(),
-                    duration_days: Number(days),
+                    duration_days: perpetual ? null : Number(days),
                     daily_request_quota: unlimited ? null : Number(quota),
                   },
                 );
@@ -166,14 +167,25 @@ export default function ApiTokensDialog({ onClose, verify, valid }: Props) {
               autoComplete="off"
               required
             />
-            <TextField
-              label="Срок (дни, 1–365)"
-              value={days}
-              onChange={(e) => setDays(e.target.value)}
-              autoComplete="off"
-              inputMode="numeric"
-              required
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={perpetual}
+                  onChange={(_, checked) => setPerpetual(checked)}
+                />
+              }
+              label="Без срока действия"
             />
+            {!perpetual && (
+              <TextField
+                label="Срок (дни, 1–365)"
+                value={days}
+                onChange={(e) => setDays(e.target.value)}
+                autoComplete="off"
+                inputMode="numeric"
+                required
+              />
+            )}
             <FormControlLabel
               control={
                 <Switch
@@ -253,7 +265,8 @@ export default function ApiTokensDialog({ onClose, verify, valid }: Props) {
             >
               <Typography>{item.name}</Typography>
               <Typography variant="body2">
-                Создан: {item.created_at}; истекает: {item.expires_at}. Лимит:{" "}
+                Создан: {item.created_at}; истекает:{" "}
+                {item.expires_at ?? "никогда"}. Лимит:{" "}
                 {item.daily_request_quota ?? "Без ограничений"}. Использовано (
                 {item.usage.date} UTC): {item.usage.requests}; осталось:{" "}
                 {item.usage.remaining ?? "Без ограничений"}; сброс:{" "}
