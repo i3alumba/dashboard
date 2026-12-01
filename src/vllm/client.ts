@@ -15,7 +15,7 @@ function contextUsage(
   value: unknown,
   limit: number | null,
 ): ContextUsage | null {
-  if (!value || typeof value !== "object" || limit !== 16384) return null;
+  if (!value || typeof value !== "object" || limit === null) return null;
   const usage = value as ContextUsage;
   const counts = [
     usage.prompt_tokens,
@@ -34,10 +34,10 @@ export async function generate(
   append: (text: string) => void,
   thinking: () => void = () => {},
   onUsage: (usage: ContextUsage) => void | Promise<void> = () => {},
-  contextLength: number | null = null,
+  model: ChatModel,
 ) {
   const body = JSON.stringify({
-    model: "qwen3-next",
+    model: model.id,
     messages: messages
       .filter((message) => message.complete !== false)
       .map(({ role, content }) => ({ role, content })),
@@ -113,7 +113,7 @@ export async function generate(
             chunk.choices.length === 0 &&
             chunk.usage != null
           )
-            completedUsage = contextUsage(chunk.usage, contextLength);
+            completedUsage = contextUsage(chunk.usage, model.contextLength);
           delta = chunk.choices?.[0]?.delta;
         } catch {
           throw new Error("Invalid inference stream");
@@ -140,9 +140,11 @@ export async function generate(
   }
 }
 
-export async function verifiedContext(
+export type ChatModel = { id: string; contextLength: number };
+
+export async function verifiedChatModel(
   signal: AbortSignal,
-): Promise<number | null> {
+): Promise<ChatModel | null> {
   const send = () =>
     fetch("/api/models", {
       signal,
@@ -156,16 +158,22 @@ export async function verifiedContext(
   }
   if (!response.ok) return null;
   const body = await response.json();
-  return (
-    body.data?.find(
-      (model: {
-        id?: string;
-        max_model_len?: number;
-        output_budget?: string;
-      }) =>
-        model.id === "qwen3-next" &&
-        model.max_model_len === 16384 &&
-        model.output_budget === "remaining_context",
-    )?.max_model_len ?? null
+  if (!Array.isArray(body.data)) return null;
+  const compatible = body.data.filter(
+    (model: {
+      id?: string;
+      max_model_len?: number;
+      output_budget?: string;
+      capabilities?: unknown;
+    }) =>
+      ((model?.id === "qwen3-next" && model.max_model_len === 16384) ||
+        (model?.id === "qwen3.8-27b-ud-q4_k_m" &&
+          model.max_model_len === 8192)) &&
+      model.output_budget === "remaining_context" &&
+      (model.capabilities === undefined ||
+        (Array.isArray(model.capabilities) &&
+          model.capabilities.includes("chat"))),
   );
+  if (compatible.length !== 1) return null;
+  return { id: compatible[0].id, contextLength: compatible[0].max_model_len };
 }
