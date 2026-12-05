@@ -1,5 +1,10 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
-async function openChat(page: Page, context: BrowserContext, sso = false) {
+async function openChat(
+  page: Page,
+  context: BrowserContext,
+  sso = false,
+  model = { id: "qwen3-next", contextLength: 16384 },
+) {
   const state = { granted: true, bridges: 0, refreshes: 0, userId: 1 };
   const origin = "https://vllm.i3alumba.ru";
   if (!sso)
@@ -55,8 +60,8 @@ async function openChat(page: Page, context: BrowserContext, sso = false) {
         json: {
           data: [
             {
-              id: "qwen3-next",
-              max_model_len: 16384,
+              id: model.id,
+              max_model_len: model.contextLength,
               output_budget: "remaining_context",
             },
           ],
@@ -74,8 +79,60 @@ async function openChat(page: Page, context: BrowserContext, sso = false) {
     return route.fulfill({ response });
   });
   await page.goto(origin);
-  await expect(page.locator(".model-badge")).toHaveText("qwen3-next");
+  await expect(page.locator(".model-badge")).toHaveText(model.id);
   return state;
+}
+
+for (const contextLength of [8192, 32768]) {
+  test(`Qwen compatibility alias supports ${contextLength} context and sending`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context, false, {
+      id: "qwen3.8-27b-ud-q4_k_m",
+      contextLength,
+    });
+    await expect(page.getByTestId("context-usage")).toHaveAttribute(
+      "aria-label",
+      `0/${contextLength} токенов. По последнему завершённому ответу.`,
+    );
+    await expect(
+      page.getByText("Chat unavailable", { exact: true }),
+    ).toHaveCount(0);
+    await page.getByLabel("Message", { exact: true }).fill("Hello");
+    await expect(
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeEnabled();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("log")).toContainText("<script>plain</script>");
+  });
+}
+
+for (const contextLength of [16384, 65536]) {
+  test(`Qwen alias rejects unsupported ${contextLength} context`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    await page.route("https://vllm.i3alumba.ru/api/models", (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            {
+              id: "qwen3.8-27b-ud-q4_k_m",
+              max_model_len: contextLength,
+              output_budget: "remaining_context",
+            },
+          ],
+        },
+      }),
+    );
+    await page.reload();
+    await expect(page.locator(".model-badge")).toHaveText("Chat unavailable");
+    await expect(
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeDisabled();
+  });
 }
 
 test("standalone chat renders inert HTML and does not persist messages", async ({

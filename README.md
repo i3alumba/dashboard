@@ -271,6 +271,12 @@ runtime activation is performed by these source changes.
 
 ## vllm chat
 
+Chat discovery accepts the compatibility alias `qwen3.8-27b-ud-q4_k_m` with
+verified8192 or32768-token context and `remaining_context` output budgeting.
+Other contexts remain unavailable; the gateway remains the authority for actual
+request budgets. Browser regressions cover both supported sizes and rejection of
+unqualified16384/65536 values for this alias.
+
 The same bundle serves `vllm.i3alumba.ru`. Chat uses memory only, plaintext output,
 Send/Stop and the shared rotating JWT refresh coordinator. Access is checked by
 Auth and enforced independently on every gateway request. Domain-wide JavaScript
