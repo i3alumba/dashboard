@@ -271,6 +271,13 @@ runtime activation is performed by these source changes.
 
 ## vllm chat
 
+While a generation request awaits admission/headers, the UI shows "Waiting for
+response…" and Stop remains available. Capacity and daily-quota429 errors have
+separate messages and are never silently retried. Empty rejected/cancelled replies
+are not shown as interrupted answers; the complete failed turn is excluded from
+subsequent context and its draft remains recoverable. Genuine partial answers
+retain their interrupted marker and are also excluded with their user turn.
+
 Chat discovery accepts the compatibility alias `qwen3.8-27b-ud-q4_k_m` with
 verified8192 or32768-token context and `remaining_context` output budgeting.
 Other contexts remain unavailable; the gateway remains the authority for actual

@@ -20,6 +20,15 @@ import {
   type ChatModel,
   type Message,
 } from "../vllm/client";
+function excludeFailedTurn(messages: Message[], userIndex: number): Message[] {
+  return messages.flatMap((message, index) => {
+    if (index === userIndex) return [{ ...message, complete: false }];
+    if (index === userIndex + 1 && message.role === "assistant")
+      return message.content ? [{ ...message, complete: false }] : [];
+    return [message];
+  });
+}
+
 export default function Vllm() {
   const [tokensGeneration, setTokensGeneration] = useState<number | null>(null);
   const [chatModel, setChatModel] = useState<ChatModel | null>(null);
@@ -47,7 +56,18 @@ export default function Vllm() {
     generation: number;
   }>({ token: null, id: null, generation: 0 });
   const current = useRef<AbortController | null>(null);
+  const activeTurn = useRef<{
+    controller: AbortController;
+    userIndex: number;
+    draft: string;
+  } | null>(null);
   const stop = useCallback(() => {
+    const turn = activeTurn.current;
+    if (turn && turn.controller === current.current) {
+      setMessages((old) => excludeFailedTurn(old, turn.userIndex));
+      setInput((value) => value || turn.draft);
+      activeTurn.current = null;
+    }
     current.current?.abort();
     current.current = null;
     setBusy(false);
@@ -158,10 +178,13 @@ export default function Vllm() {
     current.current = controller;
     const requestIdentity = await verifyIdentity();
     if (!requestIdentity || current.current !== controller) return;
+    const draft = input;
     const next: Message[] = [
       ...messages.filter((message) => message.complete !== false),
-      { role: "user", content: input },
+      { role: "user", content: draft },
     ];
+    const userIndex = next.length - 1;
+    activeTurn.current = { controller, userIndex, draft };
     setMessages([...next, { role: "assistant", content: "", complete: false }]);
     setInput("");
     setUsedContext(null);
@@ -210,6 +233,10 @@ export default function Vllm() {
         loseAccess();
         return;
       }
+      if (current.current === controller) {
+        setMessages((old) => excludeFailedTurn(old, userIndex));
+        setInput((value) => value || draft);
+      }
       if (!controller.signal.aborted && current.current === controller)
         setError(
           error instanceof Error
@@ -218,6 +245,7 @@ export default function Vllm() {
         );
     } finally {
       if (current.current === controller) {
+        activeTurn.current = null;
         current.current = null;
         setBusy(false);
         setThinking(false);
@@ -347,7 +375,9 @@ export default function Vllm() {
                 {message.content && <CopyButton text={message.content} />}
                 {message.complete === false && !busy && (
                   <Typography variant="caption">
-                    Interrupted — excluded from context
+                    {message.role === "assistant"
+                      ? "Interrupted — excluded from context"
+                      : "Not completed — excluded from context"}
                   </Typography>
                 )}
               </article>
@@ -359,7 +389,7 @@ export default function Vllm() {
                 ? "Thinking…"
                 : messages.at(-1)?.content
                   ? "Responding…"
-                  : "Waiting…"
+                  : "Waiting for response…"
               : ""}
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
