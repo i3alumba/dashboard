@@ -83,6 +83,103 @@ async function openChat(
   return state;
 }
 
+for (const [code, message] of [
+  ["capacity_exceeded", "Generation is busy. Please try again shortly."],
+  [
+    "daily_quota_exceeded",
+    "Daily request quota reached. Please try again after the quota resets.",
+  ],
+] as const) {
+  test(`pre-admission ${code} preserves draft without phantom interrupted context`, async ({
+    page,
+    context,
+  }) => {
+    await openChat(page, context);
+    const bodies: { messages: { role: string; content: string }[] }[] = [];
+    await page.route(
+      "https://vllm.i3alumba.ru/api/chat/completions",
+      async (route) => {
+        bodies.push(route.request().postDataJSON());
+        if (bodies.length === 1)
+          return route.fulfill({
+            status: 429,
+            headers: { "Retry-After": "2" },
+            json: { error: { code, message: "fixture" } },
+          });
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body: 'data: {"choices":[{"delta":{"content":"READY"}}]}\n\ndata: [DONE]\n\n',
+        });
+      },
+    );
+    await page.getByLabel("Message", { exact: true }).fill("failed first turn");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText(message);
+    await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
+      "failed first turn",
+    );
+    await expect(
+      page.getByText("Interrupted — excluded from context", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Chat unavailable (429)", { exact: true }),
+    ).toHaveCount(0);
+    await page.waitForTimeout(100);
+    expect(bodies).toHaveLength(1);
+    await page
+      .getByLabel("Message", { exact: true })
+      .fill("successful second turn");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("log")).toContainText("READY");
+    expect(bodies[1].messages).toEqual([
+      { role: "user", content: "successful second turn" },
+    ]);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}
+
+test("waiting before headers can be stopped without orphaned context", async ({
+  page,
+  context,
+}) => {
+  await openChat(page, context);
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bodies: { messages: { role: string; content: string }[] }[] = [];
+  await page.route(
+    "https://vllm.i3alumba.ru/api/chat/completions",
+    async (route) => {
+      bodies.push(route.request().postDataJSON());
+      if (bodies.length === 1) await waiting;
+      await route
+        .fulfill({
+          contentType: "text/event-stream",
+          body: 'data: {"choices":[{"delta":{"content":"READY"}}]}\n\ndata: [DONE]\n\n',
+        })
+        .catch(() => {});
+    },
+  );
+  await page.getByLabel("Message", { exact: true }).fill("queued turn");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(
+    page.getByText("Waiting for response…", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  release();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
+    "queued turn",
+  );
+  await expect(
+    page.getByText("Interrupted — excluded from context", { exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel("Message", { exact: true }).fill("next turn");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("log")).toContainText("READY");
+  expect(bodies[1].messages).toEqual([{ role: "user", content: "next turn" }]);
+});
+
 for (const contextLength of [8192, 32768]) {
   test(`Qwen compatibility alias supports ${contextLength} context and sending`, async ({
     page,
