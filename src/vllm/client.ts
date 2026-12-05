@@ -168,7 +168,7 @@ export async function verifiedChatModel(
     }) =>
       ((model?.id === "qwen3-next" && model.max_model_len === 16384) ||
         (model?.id === "qwen3.8-27b-ud-q4_k_m" &&
-          model.max_model_len === 8192)) &&
+          (model.max_model_len === 8192 || model.max_model_len === 32768))) &&
       model.output_budget === "remaining_context" &&
       (model.capabilities === undefined ||
         (Array.isArray(model.capabilities) &&
