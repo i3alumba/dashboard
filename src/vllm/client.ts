@@ -70,6 +70,16 @@ export async function generate(
   }
   if (response.status === 401 || response.status === 403)
     throw new ChatAccessError("Chat access unavailable");
+  if (response.status === 429) {
+    const data = await response.json().catch(() => null);
+    if (data?.error?.code === "capacity_exceeded")
+      throw new Error("Generation is busy. Please try again shortly.");
+    if (data?.error?.code === "daily_quota_exceeded")
+      throw new Error(
+        "Daily request quota reached. Please try again after the quota resets.",
+      );
+    throw new Error("Chat request rejected (429). Please try again later.");
+  }
   if (response.status === 400) {
     const data = await response.json().catch(() => null);
     throw new Error(
