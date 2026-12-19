@@ -81,17 +81,27 @@ export default function Users() {
         </>
       ) : (
         <>
-          {!users.capabilities.native_scheduling_enabled && (
-            <Alert
-              severity="warning"
-              role="note"
-              aria-label="Central-only administration"
-            >
-              Central Auth users and permissions only. External provisioning is
-              deferred; no new native work is queued for execution. GitLab and
-              Matrix credential issuance is deferred; MinIO automation is
-              safety-blocked. Existing native accounts are not adopted or reset.
+          {users.capabilities.matrix_create_on_registration &&
+          !users.capabilities.native_scheduling_enabled ? (
+            <Alert severity="info" role="note" aria-label="Matrix registration">
+              Select Matrix when creating a user to queue a Matrix account and
+              SSO binding. Later permission edits do not create accounts. Other
+              external provisioning remains deferred.
             </Alert>
+          ) : (
+            !users.capabilities.native_scheduling_enabled && (
+              <Alert
+                severity="warning"
+                role="note"
+                aria-label="Central-only administration"
+              >
+                Central Auth users and permissions only. External provisioning
+                is deferred; no new native work is queued for execution. GitLab
+                and Matrix credential issuance is deferred; MinIO automation is
+                safety-blocked. Existing native accounts are not adopted or
+                reset.
+              </Alert>
+            )
           )}
           {(!users.capabilities.native_execution_enabled ||
             !users.capabilities.native_adapters_accepted) && (
@@ -106,9 +116,12 @@ export default function Users() {
             role="note"
             aria-label="Provisioning-first scope"
           >
-            {users.capabilities.native_scheduling_enabled
-              ? "Assigning a service requests account setup, not a successful login guarantee. "
-              : "Assigning a service changes central permission only; external account setup is deferred. "}
+            {users.capabilities.matrix_create_on_registration &&
+            !users.capabilities.native_scheduling_enabled
+              ? "Check the Matrix setup status before signing in. "
+              : users.capabilities.native_scheduling_enabled
+                ? "Assigning a service requests account setup, not a successful login guarantee. "
+                : "Assigning a service changes central permission only; external account setup is deferred. "}
             Removing a grant or deactivating denies new Auth sign-ins; existing
             external sessions and credentials may continue to work. Immediate
             MinIO/Matrix revocation is deferred in the provisioning-only MVP.

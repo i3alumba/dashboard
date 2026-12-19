@@ -51,6 +51,7 @@ export interface Capabilities {
   actor_id: number;
   native_execution_enabled: boolean;
   native_scheduling_enabled: boolean;
+  matrix_create_on_registration?: boolean;
   native_adapters_accepted: boolean;
   editable_services: MutableService[];
   readonly_services: ServiceSlug[];
@@ -78,6 +79,8 @@ export function validCapabilities(value: Capabilities): boolean {
     value.actor_id > 0 &&
     typeof value.native_execution_enabled === "boolean" &&
     typeof value.native_scheduling_enabled === "boolean" &&
+    (value.matrix_create_on_registration === undefined ||
+      typeof value.matrix_create_on_registration === "boolean") &&
     typeof value.native_adapters_accepted === "boolean" &&
     Array.isArray(value.editable_services) &&
     value.editable_services.every(
