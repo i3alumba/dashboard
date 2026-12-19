@@ -36,6 +36,9 @@ export default function CreateUserForm({
     Partial<Record<MutableService, boolean>>
   >({});
   const [invalid, setInvalid] = useState(false);
+  const explicitMatrix =
+    capabilities.matrix_create_on_registration === true &&
+    !capabilities.native_scheduling_enabled;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const secret = password.current?.value ?? "";
@@ -140,8 +143,14 @@ export default function CreateUserForm({
                 key={slug}
                 control={
                   <Checkbox
-                    checked={admin || services[slug] === true}
-                    disabled={pending || admin}
+                    checked={
+                      (admin && !(explicitMatrix && slug === "matrix")) ||
+                      services[slug] === true
+                    }
+                    disabled={
+                      pending ||
+                      (admin && !(explicitMatrix && slug === "matrix"))
+                    }
                     onChange={(e) =>
                       setServices((old) => ({
                         ...old,
@@ -150,7 +159,11 @@ export default function CreateUserForm({
                     }
                   />
                 }
-                label={serviceLabels[slug]}
+                label={
+                  explicitMatrix && slug === "matrix"
+                    ? "Matrix — create account"
+                    : serviceLabels[slug]
+                }
               />
             ))}
         </Box>

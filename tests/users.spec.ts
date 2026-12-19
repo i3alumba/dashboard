@@ -385,6 +385,42 @@ test("service update carries strong version and never makes Jenkins editable", a
   ).toBeDisabled();
 });
 
+for (const checked of [false, true]) {
+  test(`Matrix registration checkbox is explicit even for admins: ${checked}`, async ({
+    page,
+  }) => {
+    const state = await fixture(page);
+    state.capOverrides.native_scheduling_enabled = false;
+    state.capOverrides.matrix_create_on_registration = true;
+    await page.goto(origin + "/");
+    await expect(
+      page.getByRole("note", { name: "Matrix registration" }),
+    ).toBeVisible();
+    await page
+      .getByRole("textbox", { name: "Username", exact: true })
+      .fill("new-person");
+    await page
+      .getByRole("textbox", { name: "Email", exact: true })
+      .fill("new@example.test");
+    await page
+      .getByLabel(/^Initial password/)
+      .fill("Only-Synthetic-Password-2026!");
+    await page.getByRole("checkbox", { name: /^is_admin —/ }).check();
+    const matrix = page.getByRole("checkbox", {
+      name: "Matrix — create account",
+    });
+    await expect(matrix).not.toBeChecked();
+    if (checked) await matrix.check();
+    await page
+      .getByRole("button", { name: "Create user", exact: true })
+      .click();
+    await expect(page.getByText("new-person", { exact: true })).toBeVisible();
+    expect(state.calls[0].body.services).toEqual(
+      checked ? { matrix: true } : {},
+    );
+  });
+}
+
 test("create uses DOM password-manager value, clears it and does not persist it", async ({
   page,
 }) => {

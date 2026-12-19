@@ -140,6 +140,12 @@ User administration card. Active global administrators are checked by Auth on
 every API call; the page uses same-origin `/api/user-admin/`. The central API
 release switch defaults off. No native worker or credentials are included.
 
+When Auth advertises `matrix_create_on_registration: true` with general
+scheduling off, the creation form offers a separate Matrix account checkbox,
+unchecked even for administrators. It requests asynchronous creation and SSO
+binding, not a confirmed account. Later edits do not create or lock accounts.
+Older Auth versions omit this capability and retain the central-only UI.
+
 The staged central-only mode requires a typed `native_scheduling_enabled`
 capability from Auth. False shows explicit deferred provisioning, keeps central
 permission editing available and hides native handoff controls. Missing/malformed
